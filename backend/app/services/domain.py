@@ -67,16 +67,27 @@ def _find_defect_id(defect_no: str) -> int:
     return -1
 
 
+def _link_confirmed_data_to_sensor(module: str, entry: dict[str, Any]):
+    """确认类动作落地后，按传感器编号把记录写进所匹配设备的关联清单。
+
+    - 设备按「传感器编号」精确匹配，与三个确认入口原先的匹配方式一致；
+    - 设备缺失时不写关联：动作本身已被合法接受，状态保留，仅无设备关联；
+    - 中断后重试依赖 cross_refs 主键去重（INSERT OR IGNORE），
+      回执可恢复且不会重复落关联。
+    """
+    sensor_no = entry.get("传感器编号", "")
+    sid = _find_sensor_id(sensor_no)
+    if sid > 0:
+        store.add_cross_ref(module, entry["id"], "sensor_deploy", sid, "data_to_sensor")
+
+
 def on_strain_checked(entry: dict[str, Any]):
     """应变数据校验后，关联到对应的传感器。
 
     跨模块链路 #2：应变数据 → 传感器部署
     通过传感器编号建立关联。
     """
-    sensor_no = entry.get("传感器编号", "")
-    sid = _find_sensor_id(sensor_no)
-    if sid > 0:
-        store.add_cross_ref("strain_data", entry["id"], "sensor_deploy", sid, "data_to_sensor")
+    _link_confirmed_data_to_sensor("strain_data", entry)
 
 
 def on_vibration_analyzed(entry: dict[str, Any]):
@@ -84,10 +95,7 @@ def on_vibration_analyzed(entry: dict[str, Any]):
 
     跨模块链路 #3：振动数据 → 传感器部署
     """
-    sensor_no = entry.get("传感器编号", "")
-    sid = _find_sensor_id(sensor_no)
-    if sid > 0:
-        store.add_cross_ref("vibration_data", entry["id"], "sensor_deploy", sid, "data_to_sensor")
+    _link_confirmed_data_to_sensor("vibration_data", entry)
 
 
 def on_displacement_reviewed(entry: dict[str, Any]):
@@ -95,10 +103,7 @@ def on_displacement_reviewed(entry: dict[str, Any]):
 
     跨模块链路 #4：位移监测 → 传感器部署
     """
-    sensor_no = entry.get("传感器编号", "")
-    sid = _find_sensor_id(sensor_no)
-    if sid > 0:
-        store.add_cross_ref("displacement_data", entry["id"], "sensor_deploy", sid, "data_to_sensor")
+    _link_confirmed_data_to_sensor("displacement_data", entry)
 
 
 def on_damage_predicted(entry: dict[str, Any]):

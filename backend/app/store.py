@@ -53,6 +53,30 @@ class Store:
             finally:
                 self.active.reset(token)
 
+    @contextmanager
+    def read_snapshot(self):
+        """打开跨模块一致读快照：快照内的所有读取看到同一有效时点。
+
+        快照期间并发的提交要么整体落在快照开始之前（可见），要么整体
+        落在快照结束之后（不可见），绝不会拼出从未成立过的组合。
+        """
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN")
+            yield lambda module: self.read(db, module)
+
+    def read_modules(self, modules):
+        """在单个一致快照里读取多个模块，供设备数据链等跨模块查询使用。"""
+        names = list(dict.fromkeys(modules))
+        active = self.active.get()
+        if active:
+            db, current, records = active
+            return {
+                name: (records if name == current else self.read(db, name))
+                for name in names
+            }
+        with self.read_snapshot() as read:
+            return {name: read(name) for name in names}
+
     @staticmethod
     def read(db, module):
         row = db.execute(

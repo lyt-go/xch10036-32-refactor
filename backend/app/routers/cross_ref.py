@@ -49,20 +49,26 @@ def entry_refs(module: str, entry_id: int) -> dict[str, Any]:
 
 @router.get("/sensor/{sensor_no}/data")
 def sensor_data_chain(sensor_no: str) -> dict[str, Any]:
-    """获取某个传感器所关联的所有监测数据（应变、振动、位移）。"""
-    sensor = store.find_by_field("sensor_deploy", "传感器编号", sensor_no)
-    if not sensor:
+    """获取某个传感器所关联的所有监测数据（应变、振动、位移）。
+
+    设备档案与三类监测数据在同一事务快照里读取：并发登记只能整体落在
+    快照之前或之后，数据链不会拼出从未成立过的组合（如旧应变配新振动）。
+    """
+    modules = ["sensor_deploy", "strain_data", "vibration_data", "displacement_data"]
+    snapshot = store.read_modules(modules)
+
+    sensor_rows = _match_field(snapshot["sensor_deploy"], "传感器编号", sensor_no)
+    if not sensor_rows:
         raise HTTPException(status_code=404, detail=f"传感器 '{sensor_no}' 不存在")
 
     data_types = {}
-    for module, field in [("strain_data", "传感器编号"), ("vibration_data", "传感器编号"),
-                           ("displacement_data", "传感器编号")]:
-        matches = store.list_by_field(module, field, sensor_no)
+    for module in ["strain_data", "vibration_data", "displacement_data"]:
+        matches = _match_field(snapshot[module], "传感器编号", sensor_no)
         if matches:
             data_types[module] = [_summarize(module, m) for m in matches]
 
     return {
-        "sensor": _summarize("sensor_deploy", sensor),
+        "sensor": _summarize("sensor_deploy", sensor_rows[0]),
         "data_links": data_types,
         "total_data_count": sum(len(v) for v in data_types.values()),
     }
@@ -102,6 +108,11 @@ def load_test_repair_chain(test_id: int) -> dict[str, Any]:
         ],
         "has_repair": len(repair_refs) > 0,
     }
+
+
+def _match_field(rows: list[dict[str, Any]], field: str, value: str) -> list[dict[str, Any]]:
+    """与 store.find_by_field / list_by_field 相同的精确匹配语义。"""
+    return [row for row in rows if str(row.get(field, "")) == value]
 
 
 def _summarize(module: str, row: dict[str, Any]) -> dict[str, Any]:
